@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Shooterz Friday Flyer 🎱</title>
+
+  <style>
+    :root{
+      --bg:#0b0f17; --card:#111827; --line:#1f2937;
+      --text:#e5e7eb; --muted:#94a3b8; --danger:#ef4444;
+    }
+    *{box-sizing:border-box}
+    body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial}
+    .wrap{max-width:860px;margin:0 auto;padding:16px}
+    .top{
+      display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap;
+      padding:14px 14px 10px;border:1px solid var(--line);border-radius:14px;
+      background:linear-gradient(180deg,rgba(255,255,255,.06),rgba(255,255,255,0));
+    }
+    h1{margin:0;font-size:18px}
+    .meta{margin-top:4px;font-size:12px;color:var(--muted);display:flex;gap:10px;flex-wrap:wrap}
+    .pill{
+      display:inline-flex;align-items:center;padding:3px 10px;border-radius:999px;
+      font-size:12px;border:1px solid var(--line);color:var(--muted);
+      background:rgba(255,255,255,.03);
+    }
+    .controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+    input{
+      width:260px;max-width:70vw;background:#0f172a;border:1px solid var(--line);
+      color:var(--text);border-radius:12px;padding:10px 12px;outline:none
+    }
+    button{
+      background:#0f172a;border:1px solid var(--line);color:var(--text);
+      border-radius:12px;padding:10px 12px;cursor:pointer
+    }
+    button:hover{border-color:#334155}
+    .card{margin-top:14px;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--card)}
+    .loading{padding:16px;color:var(--muted)}
+    .error{
+      padding:16px;color:var(--text);
+      border-top:1px solid var(--line);
+      background:rgba(239,68,68,.08);
+    }
+    .error b{color:var(--danger)}
+    table{width:100%;border-collapse:collapse}
+    thead th{
+      position:sticky;top:0;z-index:1;background:rgba(255,255,255,.04);
+      color:var(--muted);font-weight:700;font-size:12px;text-transform:uppercase;letter-spacing:.08em;
+      padding:12px;border-bottom:1px solid var(--line);
+    }
+    tbody td{padding:12px;border-bottom:1px solid var(--line);font-size:14px}
+    tbody tr:hover td{background:rgba(255,255,255,.03)}
+    .name{font-weight:650}
+    .odds{text-align:right;font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap}
+    .odds span{
+      display:inline-flex;align-items:center;padding:6px 10px;border-radius:999px;
+      border:1px solid var(--line);background:rgba(255,255,255,.03)
+    }
+    .foot{
+      padding:10px 14px;color:var(--muted);font-size:12px;display:flex;
+      justify-content:space-between;gap:10px;flex-wrap:wrap
+    }
+    @media (max-width:520px){
+      input{width:190px}
+      tbody td{padding:11px}
+      .odds span{padding:6px 9px}
+    }
+  </style>
+</head>
+
+<body>
+  <div class="wrap">
+    <div class="top">
+      <div>
+        <h1>🎱 Shooterz Friday Flyer</h1>
+        <div class="meta">
+          <span class="pill">Win Outright Market</span>
+          <span class="pill" id="updated">Updated: —</span>
+          <span class="pill" id="source">Source: —</span>
+        </div>
+      </div>
+      <div class="controls">
+        <input id="q" placeholder="Search player…" />
+        <button id="refresh">Refresh</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div id="status" class="loading">Loading odds…</div>
+      <!-- ✅ Reset to hidden by default (not hard-coded to an error) -->
+      <div id="err" class="error" style="display:none;"></div>
+
+      <div style="overflow:auto;">
+        <table id="table" style="display:none;">
+          <thead>
+            <tr>
+              <th>Player</th>
+              <th style="text-align:right;">Win Outright Odds</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+
+      <div class="foot">
+        <div>Live odds board</div>
+        <div>Search to filter instantly</div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // ✅ Your published OddsPublic CSV (Name in col1, FractionOdds in col2)
+    const CSV_DIRECT =
+      "https://docs.google.com/spreadsheets/d/e/2PACX-1vTTarqwZEGgK9RoRAQ77hDLzl7cwx3oG8DmICKTHhoSer1IdeRWNgny-OKh6LALVUbH4-e-jaxGeooH/pub?gid=1890057884&single=true&output=csv";
+
+    // Fallback proxies to bypass CORS blocks from Google (when hosting on localhost)
+    const PROXIES = [
+      (u) => u, // try direct first
+      (u) => "https://corsproxy.io/?" + encodeURIComponent(u),
+      (u) => "https://api.allorigins.win/raw?url=" + encodeURIComponent(u)
+    ];
+
+    let rows = [];
+
+    function parseCSV(text){
+      const out = [];
+      let row = [], cur = "", inQ = false;
+      for (let i=0;i<text.length;i++){
+        const c=text[i], n=text[i+1];
+        if (c === '"' && inQ && n === '"'){ cur+='"'; i++; continue; }
+        if (c === '"'){ inQ=!inQ; continue; }
+        if (c === ',' && !inQ){ row.push(cur); cur=""; continue; }
+        if ((c === '\n' || c === '\r') && !inQ){
+          if (cur!=="" || row.length){ row.push(cur); out.push(row); row=[]; cur=""; }
+          continue;
+        }
+        cur += c;
+      }
+      if (cur!=="" || row.length){ row.push(cur); out.push(row); }
+      return out;
+    }
+
+    function normalizeOdds(s){
+      const t = String(s||"").trim().replace(/\s+/g," ");
+      // Fix "8/1/2025" => "8/1" if Sheets exported a date
+      const m = t.match(/^(\d+)\s*\/\s*(\d+)(?:\s*\/\s*\d+)?$/);
+      if (m) return `${m[1]}/${m[2]}`;
+      if (/^evens$/i.test(t) || /^even$/i.test(t) || /^e\/?v\/?s$/i.test(t)) return "EVS";
+      return t;
+    }
+
+    function dedupeKeepFirst(pairs){
+      const seen = new Set();
+      const out = [];
+      for (const [name, odds] of pairs){
+        const key = name.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push([name, odds]);
+      }
+      return out;
+    }
+
+    function showError(msg){
+      const e = document.querySelector("#err");
+      e.style.display = "";
+      e.innerHTML = `<b>Could not load data.</b><br>${msg}`;
+    }
+
+    function clearError(){
+      const e = document.querySelector("#err");
+      e.style.display = "none";
+      e.textContent = "";
+    }
+
+    function render(){
+      const q = document.querySelector("#q").value.trim().toLowerCase();
+      const tbody = document.querySelector("#table tbody");
+      tbody.innerHTML = "";
+
+      const filtered = rows.filter(r => !q || r[0].toLowerCase().includes(q));
+
+      for (const r of filtered){
+        const tr = document.createElement("tr");
+
+        const tdName = document.createElement("td");
+        tdName.className = "name";
+        tdName.textContent = r[0];
+
+        const tdOdds = document.createElement("td");
+        tdOdds.className = "odds";
+        const pill = document.createElement("span");
+        pill.textContent = r[1];
+        tdOdds.appendChild(pill);
+
+        tr.appendChild(tdName);
+        tr.appendChild(tdOdds);
+        tbody.appendChild(tr);
+      }
+
+      document.querySelector("#status").style.display = "none";
+      document.querySelector("#table").style.display = "";
+    }
+
+    async function fetchWithFallback(url){
+      let lastErr = null;
+
+      for (let i = 0; i < PROXIES.length; i++){
+        const attemptUrl = PROXIES[i](url);
+        try{
+          const res = await fetch(attemptUrl, { cache: "no-store" });
+          if (!res.ok) throw new Error(`HTTP ${res.status} on ${attemptUrl}`);
+          const txt = await res.text();
+          if (!txt || txt.length < 3) throw new Error(`Empty response on ${attemptUrl}`);
+          return { txt, proxyIndex: i };
+        }catch(err){
+          lastErr = err;
+        }
+      }
+
+      throw lastErr || new Error("Unknown fetch error");
+    }
+
+    async function load(){
+      clearError();
+      document.querySelector("#status").style.display = "";
+      document.querySelector("#status").textContent = "Loading odds…";
+      document.querySelector("#table").style.display = "none";
+      document.querySelector("#source").textContent = "Source: —";
+
+      try{
+        const { txt, proxyIndex } = await fetchWithFallback(CSV_DIRECT);
+
+        const parsed = parseCSV(txt).filter(r => r.some(x => String(x).trim() !== ""));
+        if (!parsed.length){
+          showError("CSV loaded but had no rows.");
+          return;
+        }
+
+        // Remove header row if present (Name, FractionOdds)
+        if (String(parsed[0][0]).toLowerCase().includes("name")) parsed.shift();
+
+        // Expect Col1 Name, Col2 FractionOdds
+        const pairs = parsed
+          .map(r => [String(r[0]||"").trim(), normalizeOdds(r[1])])
+          .filter(r => r[0] && r[1]);
+
+        rows = dedupeKeepFirst(pairs);
+
+        document.querySelector("#updated").textContent =
+          "Updated: " + new Date().toLocaleString();
+
+        document.querySelector("#source").textContent =
+          proxyIndex === 0 ? "Source: Direct" : "Source: Proxy";
+
+        render();
+      }catch(err){
+        console.error(err);
+        showError(String(err));
+      }
+    }
+
+    document.querySelector("#q").addEventListener("input", render);
+    document.querySelector("#refresh").addEventListener("click", load);
+
+    load();
+  </script>
+</body>
+</html>
